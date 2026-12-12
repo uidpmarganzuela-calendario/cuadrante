@@ -163,7 +163,7 @@ function backBtn(){const b=document.createElement('button');b.textContent='Atrá
 function saveAsig(c,desde){if(!uid)return;const a=state.asig.filter(x=>x.desde!==desde).concat([{c,desde}]).sort((x,y)=>x.desde<y.desde?-1:1);state.asig=a;sel.forced=false;document.body.classList.remove('needc');$('selector').classList.add('hide');show();
   setDoc(doc(db,'users',uid),{asignaciones:a,updatedAt:serverTimestamp()},{merge:true}).catch(fail);addDoc(histCol(),{date:desde<='2000-01-01'?todayKey():desde,action:'cambio de cuadrante',cuadrante:c,status:'auto',pref:'auto',note:'',at:serverTimestamp()}).catch(fail)}
 $('changeC').onclick=()=>{$('settings').classList.add('hide');openSelector(false)};
-$('todayBtn').onclick=()=>{const t=new Date();close();year=Math.max(2027,t.getFullYear());month=t.getFullYear()>=2027?t.getMonth():0;show()};
+$('todayBtn').onclick=()=>{const t=new Date();close();year=t.getFullYear();month=t.getMonth();show();const c=document.querySelector('#calendar .cell.today');if(c)c.scrollIntoView({behavior:'smooth',block:'center'})};
 $('settingsBtn').onclick=()=>{const p=$('settings');p.classList.toggle('hide');if(!p.classList.contains('hide'))p.scrollIntoView({behavior:'smooth',block:'start'})};$('settingsClose').onclick=()=>$('settings').classList.add('hide');
 $('colorPref').onchange=e=>saveColor(e.target.value);
 function saveColor(c){state.colorPref=['red','green','yellow'].includes(c)?c:'';$('colorPref').value=state.colorPref;show();if(uid)setDoc(doc(db,'users',uid),{colorPref:state.colorPref,updatedAt:serverTimestamp()},{merge:true}).catch(fail)}$('selClose').onclick=closeSelector;
