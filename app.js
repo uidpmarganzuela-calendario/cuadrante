@@ -38,7 +38,7 @@ const VACATION=new Set(['c56','c45']);
 const PREF_COLOR={red:'#d83a38',green:'#1b9c50',yellow:'#f5d529',none:'#dce4ec'};
 const LEGACY={vacation:'c56'}; // valores de versiones anteriores
 const $=id=>document.getElementById(id);
-const state={name:'',days:{},asig:[],colorPref:''};let uid=null,userEmail='',unsubDays=null,unsubUser=null;let month=0,year=2027,selected=null;
+const state={name:'',days:{},asig:[],colorPref:'',colores:{},tipos:[]};let uid=null,userEmail='',unsubDays=null,unsubUser=null;let month=0,year=2027,selected=null;
 // Se abre en el mes actual; antes de 2027 (inicio del cuadrante) abre enero de 2027.
 {const t=new Date();if(t.getFullYear()>=2027){year=t.getFullYear();month=t.getMonth()}}
 function key(y,m,d){return `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`}
@@ -59,19 +59,27 @@ function baseFor(c,y,m,d){if(!c||!CUADRANTES[c])return'rest';const p=patternOf(c
 function base(y,m,d){return baseFor(cuadranteOn(key(y,m,d)),y,m,d)}
 // Franja de preferencias (solo Noche 1-2). Rotación proyectada: 25 dic 2026 a 7 ene 2027 amarillo; 8-21 ene rojo; 22 ene-4 feb verde.
 function basePref(y,m,d){const c=cuadranteOn(key(y,m,d));if(!c||!CUADRANTES[c].pref)return'none';const type=base(y,m,d);if(type!=='service'&&type!=='holiday')return'none';const ix=((Math.floor(diffDays(y,m,d,2026,11,25)/14)%3)+3)%3;return ['yellow','red','green'][ix]}
-function normStatus(s){s=LEGACY[s]||s;return s==='service'||s==='rest'||s==='holiday'||s==='lf'||s==='fl'||s==='extra'||CODE_NAME[s]?s:'auto'}
+function tipo(s){return state.tipos.find(t=>t.id===s)}
+function normStatus(s){s=LEGACY[s]||s;return s==='service'||s==='rest'||s==='holiday'||s==='lf'||s==='fl'||s==='extra'||CODE_NAME[s]||tipo(s)?s:'auto'}
+// Paleta: colores por defecto y personalizados por el usuario.
+const DEF_COLOR={service:'#35a4d8',rest:'#a3eb35',holiday:'#9871ce',lf:'#aab3bd',fl:'#f39c12',extra:'#d83a38',c56:'#14532d',c45:'#14532d'};
+function customColor(s){return state.colores[s]||(tipo(s)&&tipo(s).color)||null}
+function defColor(s){return DEF_COLOR[s]||'#d83a38'}
+function textOn(hex){const n=parseInt(hex.slice(1),16),r=n>>16&255,g=n>>8&255,b=n&255;return(0.299*r+0.587*g+0.114*b)/255>0.6?'#14263b':'#ffffff'}
+function paint(el,s){const c=customColor(s);if(c){el.style.background=c;el.style.color=textOn(c)}}
+function isWorkSt(st){return st==='service'||st==='holiday'||!!(tipo(st)&&tipo(st).cuenta)}
 function isEmpty(e){return normStatus(e.status)==='auto'&&!e.note}
 function effective(y,m,d){const k=key(y,m,d),e=state.days[k]||{},b=base(y,m,d),s=normStatus(e.status);const status=s!=='auto'?s:b;return{status,base:b,pref:basePref(y,m,d),note:e.note||'',changed:!!state.days[k]}}
-function sigla(s){return SIGLA[s]||''}
+function sigla(s){return SIGLA[s]||(tipo(s)?tipo(s).sigla:'')}
 function look(v){if(v.status===v.base)return v.status==='rest'?'rest':v.status==='holiday'?'holiday':v.status==='lf'?'lf':v.status==='fl'?'fl':'service';return VACATION.has(v.status)?'vac':'mod'}
-function label(s){return({auto:'Según cuadrante base',service:'Servicio',rest:'Descanso',holiday:'Trabajo en festivo',lf:'Descanso festivo',fl:'Festivo libre',extra:'Servicio extra'})[s]||CODE_NAME[s]||s}
+function label(s){return({auto:'Según cuadrante base',service:'Servicio',rest:'Descanso',holiday:'Trabajo en festivo',lf:'Descanso festivo',fl:'Festivo libre',extra:'Servicio extra'})[s]||CODE_NAME[s]||(tipo(s)?tipo(s).nombre:s)}
 // Productividad: suma los días trabajados (S y TF) desde el inicio del periodo hasta hoy (incluido).
 function todayKey(){const t=new Date();return key(t.getFullYear(),t.getMonth(),t.getDate())}
-function workUntilToday(y,m0,m1){const lim=todayKey();let c=0;for(let m=m0;m<=m1;m++){const n=new Date(Date.UTC(y,m+1,0)).getUTCDate();for(let d=1;d<=n;d++){if(key(y,m,d)>lim)return c;{const st=effective(y,m,d).status;if(st==='service'||st==='holiday')c++}}}return c}
+function workUntilToday(y,m0,m1){const lim=todayKey();let c=0;for(let m=m0;m<=m1;m++){const n=new Date(Date.UTC(y,m+1,0)).getUTCDate();for(let d=1;d<=n;d++){if(key(y,m,d)>lim)return c;{if(isWorkSt(effective(y,m,d).status))c++}}}return c}
 function cellFor(y,m,d,out){const v=effective(y,m,d),k=key(y,m,d);const b=document.createElement(out?'div':'button');
   b.className='cell '+look(v)+(v.changed?' changed':'')+(state.colorPref&&v.pref===state.colorPref?' mine':'')+(out?' out':'')+(k===todayKey()?' today':'');
   if(state.colorPref&&v.pref===state.colorPref)b.style.setProperty('--mc',PREF_COLOR[v.pref]);
-  const main=document.createElement('div');main.className='main';const number=document.createElement('span');number.className='num';number.textContent=d;const sig=document.createElement('span');sig.className='sig'+(sigla(v.status).length>2?' long':'');sig.textContent=sigla(v.status);main.append(number,sig);
+  const main=document.createElement('div');main.className='main';const number=document.createElement('span');number.className='num';number.textContent=d;const sig=document.createElement('span');sig.className='sig'+(sigla(v.status).length>2?' long':'');sig.textContent=sigla(v.status);main.append(number,sig);paint(main,v.status);
   if(festSet.has(k)){const st=document.createElement('span');st.className='star';st.textContent='★';st.title='Festivo';main.append(st)}
   if(v.note){const dot=document.createElement('span');dot.className='note';dot.textContent='✎';main.append(dot)}
   const strip=document.createElement('div');strip.className='strip';strip.style.background=PREF_COLOR[v.pref]||'#dce4ec';b.append(main,strip);
@@ -92,7 +100,7 @@ function show(){if(viewMode==='year')return showYear();$('calendar').classList.r
 function showYear(){$('calendar').classList.add('hide');document.querySelector('.week').classList.add('hide');const yv=$('yearView');yv.classList.remove('hide');yv.replaceChildren();$('monthLabel').textContent=String(year);$('yearBtn').textContent='Mes';updateCuadranteInfo();$('monthCuadrante').textContent='Toca un mes para abrirlo';const tk=todayKey();
   for(let m=0;m<12;m++){const box=document.createElement('div');box.setAttribute('role','button');box.tabIndex=0;box.className='ym'+(m===month?' ymcur':'');const h=document.createElement('h4');h.textContent=MONTHS[m];const g=document.createElement('div');g.className='yg';
     const off=(new Date(Date.UTC(year,m,1)).getUTCDay()+6)%7,n=new Date(Date.UTC(year,m+1,0)).getUTCDate();for(let i=0;i<off;i++){const e=document.createElement('span');e.className='yd e';g.append(e)}
-    for(let d=1;d<=n;d++){const v=effective(year,m,d),k=key(year,m,d);const e=document.createElement('span');e.className='yd '+look(v)+(festSet.has(k)?' fest':'')+(k===tk?' today':'')+(v.changed?' chg':'')+(v.pref&&v.pref!=='none'?' pf':'')+(state.colorPref&&v.pref===state.colorPref?' pmine':'');if(v.pref&&v.pref!=='none')e.style.setProperty('--pc',PREF_COLOR[v.pref]);e.textContent=d;e.title=`${d}: ${label(v.status)}`;g.append(e)}
+    for(let d=1;d<=n;d++){const v=effective(year,m,d),k=key(year,m,d);const e=document.createElement('span');e.className='yd '+look(v)+(festSet.has(k)?' fest':'')+(k===tk?' today':'')+(v.changed?' chg':'')+(v.pref&&v.pref!=='none'?' pf':'')+(state.colorPref&&v.pref===state.colorPref?' pmine':'');if(v.pref&&v.pref!=='none')e.style.setProperty('--pc',PREF_COLOR[v.pref]);e.textContent=d;paint(e,v.status);e.title=`${d}: ${label(v.status)}`;g.append(e)}
     box.append(h,g);box.onclick=()=>{month=m;viewMode='month';show()};yv.append(box)}
   $('stats').innerHTML=yearStats()}
 function yearStats(){let s=0,r=0,h=0;for(let m=0;m<12;m++){const n=new Date(Date.UTC(year,m+1,0)).getUTCDate();for(let d=1;d<=n;d++){const st=effective(year,m,d).status;if(st==='service'||st==='extra')s++;else if(st==='rest'||st==='lf'||st==='fl')r++;else if(st==='holiday')h++}}
@@ -109,15 +117,15 @@ async function saveMany(entries,action){for(let i=0;i<entries.length;i+=200){con
 
 // ---------- Editor de día ----------
 // Opciones del editor: frecuentes arriba, todas en la lista con buscador.
-const QUICK=['auto','service','rest','holiday','lf','fl','extra','c56','c45','c7'];
-const ALLOPTS=[['auto'],['service'],['rest'],['holiday'],['lf'],['fl'],['extra'],...CODES.map(([n])=>['c'+n])].map(([v])=>v);
+const QUICK0=['auto','service','rest','holiday','lf','fl','extra','c56','c45','c7'];const quickList=()=>QUICK0.concat(state.tipos.filter(t=>!t.oculto).map(t=>t.id));
+const ALLOPTS0=['auto','service','rest','holiday','lf','fl','extra',...CODES.map(([n])=>'c'+n)];const allOpts=()=>ALLOPTS0.slice(0,7).concat(state.tipos.filter(t=>!t.oculto).map(t=>t.id),ALLOPTS0.slice(7));
 function optText(v){if(v==='auto')return'Según cuadrante base';const n=v[0]==='c'?v.slice(1)+' · ':'';return`${n}${label(v)}`}
 const norm=t=>t.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
 function optBtn(v,cur){const b=document.createElement('button');b.type='button';b.className='opt'+(v===cur?' on':'');const sg=v==='auto'?'↺':sigla(v);b.innerHTML=`<b></b>`;b.firstChild.textContent=sg;b.append(' '+optText(v));b.onclick=()=>pick(v);return b}
 function renderOpts(){if(selected===null&&!periodMode)return;const k=periodMode?null:key(year,month,selected),cur=periodMode?null:normStatus((state.days[k]||{}).status);
-  const q=$('quick');q.replaceChildren();for(const v of QUICK){const b=document.createElement('button');b.type='button';b.className='opt'+(v===cur?' on':'');b.textContent=v==='auto'?'Base':sigla(v);b.title=optText(v);b.onclick=()=>pick(v);q.append(b)}
+  const q=$('quick');q.replaceChildren();for(const v of quickList()){const b=document.createElement('button');b.type='button';b.className='opt'+(v===cur?' on':'');b.textContent=v==='auto'?'Base':sigla(v);b.title=optText(v);if(v!=='auto')b.style.borderLeft=`6px solid ${customColor(v)||defColor(v)}`;b.onclick=()=>pick(v);q.append(b)}
   const term=norm($('search').value.trim());const list=$('codelist');list.replaceChildren();
-  for(const v of ALLOPTS){const hay=norm(`${sigla(v)} ${v[0]==='c'?v.slice(1):''} ${optText(v)}`);if(term&&!term.split(/\s+/).every(t=>hay.includes(t)))continue;list.append(optBtn(v,cur))}
+  for(const v of allOpts()){const hay=norm(`${sigla(v)} ${v[0]==='c'?v.slice(1):''} ${optText(v)}`);if(term&&!term.split(/\s+/).every(t=>hay.includes(t)))continue;list.append(optBtn(v,cur))}
   if(!list.children.length)list.textContent='Sin resultados';
   if(periodMode){const n=rangeKeys(period.from,period.to).length,t=periodTargets().length;$('curState').textContent=`${n} días en el periodo · se cambiarán ${t}. Toca el tipo para aplicarlo.`;return}
   const v=effective(year,month,selected);$('curState').textContent=`Ahora: ${sigla(v.status)} – ${label(v.status)}${cur==='auto'?' (cuadrante base)':''}`}
@@ -161,7 +169,8 @@ async function migrateLocal(){try{if(localStorage.getItem(LOCAL_KEY+'-migrated')
 // ---------- Cuadrante asignado y selector ----------
 function fmt(k){const [y,m,d]=k.split('-');return `${d}/${m}/${y}`}
 function nombreC(c){return c&&CUADRANTES[c]?CUADRANTES[c].nombre:'Sin cuadrante'}
-function updateCuadranteInfo(){const today=cuadranteOn(todayKey());$('subtitle').textContent=`${nombreC(today)} · Calendario personal`;
+function renderLegend(){const box=$('legTypes');box.replaceChildren();const items=[['service','Servicio (S)'],['rest','Descanso (L)'],['holiday','Trabajo en festivo (TF)'],['lf','Descanso festivo (LF)'],['fl','Festivo libre (F)'],['c56','Vacaciones (V)'],['c45','Vacaciones antigüedad (Va)']].map(([k,t])=>[customColor(k)||defColor(k),t]);items.push(['#d83a38','Día modificado']);for(const t of state.tipos.filter(t=>!t.oculto))items.push([t.color,`${t.nombre} (${t.sigla})`]);for(const [c,t] of items){const sp=document.createElement('span');const i=document.createElement('i');i.className='swatch';i.style.background=c;sp.append(i,' '+t);box.append(sp)}}
+function updateCuadranteInfo(){renderLegend();const today=cuadranteOn(todayKey());$('subtitle').textContent=`${nombreC(today)} · Calendario personal`;
   const n=new Date(Date.UTC(year,month+1,0)).getUTCDate();const seen=[];for(let d=1;d<=n;d++){const c=cuadranteOn(key(year,month,d));if(!seen.length||seen[seen.length-1].c!==c)seen.push({c,d})}
   $('monthCuadrante').textContent=seen.length>1?seen.map(x=>`${nombreC(x.c)} desde el ${x.d}`).join(' · '):`Cuadrante: ${nombreC(seen[0]&&seen[0].c)}`;
   const hasPref=Object.keys(CUADRANTES).some(c=>CUADRANTES[c].pref&&state.asig.some(a=>a.c===c));document.querySelectorAll('.prefleg').forEach(e=>e.classList.toggle('hide',!hasPref));$('colorBox').classList.toggle('hide',!hasPref);$('mineLeg').classList.toggle('hide',!hasPref||!state.colorPref)}
@@ -169,7 +178,7 @@ const sel={step:1,tipo:null,c:null,forced:false};
 function mondayOf(k){const [y,m,d]=k.split('-').map(Number);const t=new Date(Date.UTC(y,m-1,d));const dow=(t.getUTCDay()+6)%7;t.setUTCDate(t.getUTCDate()-dow);return t}
 function openSelector(forced){sel.step=1;sel.tipo=null;sel.c=null;sel.forced=!!forced;document.body.classList.toggle('needc',sel.forced);$('selector').classList.remove('hide');$('selClose').classList.toggle('hide',sel.forced);renderSelector();$('selector').scrollIntoView({behavior:'smooth',block:'start'})}
 function closeSelector(){if(sel.forced)return;$('selector').classList.add('hide')}
-function chip(st,today){const e=document.createElement('span');e.className='chip2 '+(({rest:'rest',lf:'lf',fl:'fl',holiday:'holiday'})[st]||'service')+(today?' today':'');e.textContent=sigla(st);return e}
+function chip(st,today){const e=document.createElement('span');e.className='chip2 '+(({rest:'rest',lf:'lf',fl:'fl',holiday:'holiday'})[st]||'service')+(today?' today':'');e.textContent=sigla(st);paint(e,st);return e}
 function renderSelector(){const box=$('selBody');box.replaceChildren();const h=document.createElement('p');h.className='muted';
   const steps=[[1,'Tipo'],[2,'Tu cuadrante'],['color','Tu color'],[3,'Desde cuándo']].filter(x=>(x[0]!=='color'||(sel.c&&CUADRANTES[sel.c].pref))&&(x[0]!==3||state.asig.length));$('selSteps').textContent=steps.map(([k,t])=>(k===sel.step?'● ':'○ ')+t).join('   ');
   if(sel.step===1){h.textContent='¿Qué turno tienes?';box.append(h);for(const [t,desc] of TIPOS){const b=document.createElement('button');b.className='optbtn';b.innerHTML=`<strong>${t}</strong><small>${desc}</small>`;b.onclick=()=>{sel.tipo=t;sel.step=2;renderSelector()};box.append(b)}}
@@ -193,6 +202,26 @@ $('settingsBtn').onclick=()=>{const p=$('settings');p.classList.toggle('hide');i
 $('colorPref').onchange=e=>saveColor(e.target.value);
 function saveColor(c){state.colorPref=['red','green','yellow'].includes(c)?c:'';$('colorPref').value=state.colorPref;show();if(uid)setDoc(doc(db,'users',uid),{colorPref:state.colorPref,updatedAt:serverTimestamp()},{merge:true}).catch(fail)}$('selClose').onclick=closeSelector;
 
+// ---------- Paleta de colores y tipos propios ----------
+const HEX=/^#[0-9a-f]{6}$/i;
+function saveStyle(){if(!uid)return;setDoc(doc(db,'users',uid),{colores:Object.entries(state.colores).map(([k,c])=>({k,c})),tipos:state.tipos,updatedAt:serverTimestamp()},{merge:true}).catch(fail);show();renderPalette();if(selected!==null||periodMode)renderOpts()}
+function colorRow(k,name){const r=document.createElement('div');r.className='crow';const sw=document.createElement('span');sw.className='sw';const c=customColor(k)||defColor(k);sw.style.background=c;sw.style.color=textOn(c);sw.textContent=sigla(k);
+  const nm=document.createElement('span');nm.className='nm';nm.textContent=name;const inp=document.createElement('input');inp.type='color';inp.value=c;inp.setAttribute('aria-label','Color de '+name);
+  inp.oninput=()=>{sw.style.background=inp.value;sw.style.color=textOn(inp.value)};inp.onchange=()=>{state.colores[k]=inp.value.toLowerCase();saveStyle()};
+  r.append(sw,nm,inp);if(state.colores[k]){const rs=document.createElement('button');rs.textContent='↺';rs.title='Color original';rs.onclick=()=>{delete state.colores[k];saveStyle()};r.append(rs)}return r}
+function renderPalette(){const cl=$('colorList');if(!cl)return;cl.replaceChildren();for(const k of ['service','rest','holiday','lf','fl','extra','c56','c45'])cl.append(colorRow(k,label(k)));
+  const term=norm($('colorSearch').value.trim());const cc=$('colorCodes');cc.replaceChildren();
+  for(const [n,t] of CODES){const k='c'+n;if(k==='c56'||k==='c45')continue;const hay=norm(`${sigla(k)} ${n} ${t}`);if(!term&&!state.colores[k])continue;if(term&&!term.split(/\s+/).every(x=>hay.includes(x)))continue;cc.append(colorRow(k,`${n} · ${t}`))}
+  const tl=$('tipoList');tl.replaceChildren();const vis=state.tipos.filter(t=>!t.oculto);if(!vis.length){tl.textContent='Aún no has creado ninguno.'}
+  for(const t of vis){const r=document.createElement('div');r.className='crow';const sw=document.createElement('span');sw.className='sw';sw.style.background=t.color;sw.style.color=textOn(t.color);sw.textContent=t.sigla;
+    const nm=document.createElement('span');nm.className='nm';nm.textContent=t.nombre+(t.cuenta?' · cuenta productividad':'');const inp=document.createElement('input');inp.type='color';inp.value=t.color;inp.onchange=()=>{t.color=inp.value.toLowerCase();saveStyle()};
+    const del=document.createElement('button');del.textContent='Quitar';del.onclick=()=>{const used=Object.values(state.days).filter(e=>e.status===t.id).length;if(!confirm(used?`«${t.nombre}» está anotado en ${used} día(s). Se quitará del editor, pero esos días lo conservan.`:`¿Quitar «${t.nombre}»?`))return;t.oculto=true;saveStyle()};
+    r.append(sw,nm,inp,del);tl.append(r)}}
+$('colorSearch').oninput=renderPalette;
+$('ntAdd').onclick=()=>{const sg=$('ntSigla').value.trim().toUpperCase().slice(0,4),nm=$('ntNombre').value.trim().slice(0,40),c=$('ntColor').value.toLowerCase();
+  if(!sg||!nm)return alert('Escribe la sigla y el nombre del tipo.');const usadas=new Set([...Object.values(SIGLA),...state.tipos.filter(t=>!t.oculto).map(t=>t.sigla)]);if(usadas.has(sg))return alert(`La sigla «${sg}» ya existe. Elige otra.`);
+  state.tipos.push({id:'u_'+Date.now().toString(36),sigla:sg,nombre:nm,color:HEX.test(c)?c:'#0e7490',cuenta:$('ntCuenta').checked,oculto:false});$('ntSigla').value='';$('ntNombre').value='';$('ntCuenta').checked=false;saveStyle()};
+
 // ---------- Acceso ----------
 const AUTH_ERR={'auth/invalid-email':'El correo no es válido.','auth/missing-password':'Escribe la contraseña.','auth/weak-password':'La contraseña debe tener al menos 6 caracteres.','auth/email-already-in-use':'Ese correo ya tiene cuenta: pulsa «Entrar».','auth/invalid-credential':'Correo o contraseña incorrectos.','auth/wrong-password':'Correo o contraseña incorrectos.','auth/user-not-found':'No hay ninguna cuenta con ese correo.','auth/too-many-requests':'Demasiados intentos. Espera unos minutos.','auth/network-request-failed':'Sin conexión. Inténtalo cuando tengas cobertura.','auth/popup-closed-by-user':'Se cerró la ventana de Google antes de terminar.','auth/unauthorized-domain':'Esta dirección no está autorizada en Firebase.'};
 function authMsg(text,ok){const m=$('authMsg');m.textContent=text||'';m.className='authmsg'+(ok?' ok':'')}
@@ -208,12 +237,12 @@ $('logout').onclick=async()=>{if(confirm('¿Cerrar sesión en este dispositivo? 
 onAuthStateChanged(auth,user=>{
   if(unsubDays){unsubDays();unsubDays=null}if(unsubUser){unsubUser();unsubUser=null}
   $('loading').classList.add('hide');
-  if(!user){uid=null;userEmail='';state.days={};state.name='';state.asig=[];state.colorPref='';close();$('selector').classList.add('hide');$('settings').classList.add('hide');document.body.classList.remove('needc');$('login').classList.remove('hide');$('app').classList.add('hide');return}
+  if(!user){uid=null;userEmail='';state.days={};state.name='';state.asig=[];state.colorPref='';state.colores={};state.tipos=[];close();$('selector').classList.add('hide');$('settings').classList.add('hide');document.body.classList.remove('needc');$('login').classList.remove('hide');$('app').classList.add('hide');return}
   uid=user.uid;userEmail=user.email||'';$('who').textContent=userEmail;$('login').classList.add('hide');$('app').classList.remove('hide');$('password').value='';authMsg('');show();
   const uref=doc(db,'users',uid);
   unsubUser=onSnapshot(uref,s=>{const d=s.exists()?s.data():null;
     if(!d){setDoc(uref,{email:userEmail,name:'',createdAt:serverTimestamp()},{merge:true}).catch(fail);state.asig=[]}
-    else{state.name=d.name||'';$('displayName').value=state.name;state.colorPref=['red','green','yellow'].includes(d.colorPref)?d.colorPref:'';$('colorPref').value=state.colorPref;let a=Array.isArray(d.asignaciones)?d.asignaciones.filter(x=>x&&CUADRANTES[x.c]&&/^\d{4}-\d{2}-\d{2}$/.test(x.desde)):[];
+    else{state.name=d.name||'';$('displayName').value=state.name;state.colorPref=['red','green','yellow'].includes(d.colorPref)?d.colorPref:'';$('colorPref').value=state.colorPref;state.colores=Object.fromEntries((Array.isArray(d.colores)?d.colores:[]).filter(x=>x&&HEX.test(x.c)&&typeof x.k==='string').map(x=>[x.k,x.c]));state.tipos=(Array.isArray(d.tipos)?d.tipos:[]).filter(t=>t&&/^u_[a-z0-9]+$/.test(t.id)&&HEX.test(t.color)).map(t=>({id:t.id,sigla:String(t.sigla||'').slice(0,4),nombre:String(t.nombre||'').slice(0,40),color:t.color,cuenta:!!t.cuenta,oculto:!!t.oculto}));renderPalette();let a=Array.isArray(d.asignaciones)?d.asignaciones.filter(x=>x&&CUADRANTES[x.c]&&/^\d{4}-\d{2}-\d{2}$/.test(x.desde)):[];
       // Cuentas creadas con la versión anterior: tenían Noche 1-2 fijo.
       if(!a.length&&d.cuadrante&&CUADRANTES[d.cuadrante]){a=[{c:d.cuadrante,desde:'2000-01-01'}];setDoc(uref,{asignaciones:a},{merge:true}).catch(fail)}
       state.asig=a.sort((x,y)=>x.desde<y.desde?-1:1)}
