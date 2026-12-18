@@ -40,7 +40,7 @@ const VACATION=new Set(['c56','c45']);
 const PREF_COLOR={red:'#d83a38',green:'#1b9c50',yellow:'#f5d529',none:'#dce4ec'};
 const LEGACY={vacation:'c56'}; // valores de versiones anteriores
 const $=id=>document.getElementById(id);
-const state={name:'',days:{},asig:[],colorPref:'',colores:{},tipos:[]};let uid=null,userEmail='',unsubDays=null,unsubUser=null;let month=0,year=2027,selected=null;
+const state={name:'',days:{},asig:[],colorPref:'',colores:{},tipos:[],prod:{cat:'policia',obj:'91-100',venta:0,pie:0}};let uid=null,userEmail='',unsubDays=null,unsubUser=null;let month=0,year=2027,selected=null;
 // Se abre en el mes actual; antes de 2027 (inicio del cuadrante) abre enero de 2027.
 {const t=new Date();if(t.getFullYear()>=2027){year=t.getFullYear();month=t.getMonth()}}
 function key(y,m,d){return `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`}
@@ -86,6 +86,33 @@ function dpoYear(y){const lim=todayKey(),out={dias:{dia:0,noche:0},horas:{dia:0,
   const cur=last||turnoDe(cuadranteOn(lim));out.cur=cur;out.desc={dia:diasPorHoras('dia',out.horas.dia),noche:diasPorHoras('noche',out.horas.noche)};
   const net={dia:out.dias.dia-out.desc.dia,noche:out.dias.noche-out.desc.noche};const other=cur==='noche'?'dia':'noche';
   out.mixto=(out.dias[other]+out.horas[other])>0;out.neta=net[cur]+(cur==='noche'?net.dia*COEF:net.noche/COEF);out.bruto=out.dias.dia+out.dias.noche;out.horasNo=out.horas.dia+out.horas.noche;out.descTotal=out.desc.dia+out.desc.noche;return out}
+// ---------- Productividad (Acuerdo 2026-2029, importes 2026) ----------
+const TRAMOS=['1.1','1.2','1.3','2.1','2.2','3.1','4.1','4.2','4.3','4.4'];
+const MIN_JOR={dia:[170,174,178,181,185,190,191,195,199,203],noche:[91,96,100,104,107,111,112,117,122,127]};
+const PCT={'91-100':[63,68,74,78,90,100,112,120,130,140],'81-90':[62,65,70,73,85,95,105,115,125,135],'70-80':[60,62,68,70,80,90,100,110,120,125]};
+const CATS={jefe_sup:['Jefe/a Superior del Cuerpo',56.01,9245.20],jefe_cg:['Jefe/a de Comisaría General',56.01,7264.10],jefe_cz:['Jefe/a de Comisaría Zonal',56.01,6603.71],jefe_cp:['Jefe/a de Comisaría Principal',56.01,6603.71],comisario:['Comisario/a',56.01,5943.35],inspector:['Inspector/a',50.39,5282.97],subinspector:['Subinspector/a',44.80,4622.60],oficial:['Oficial',39.19,4160.32],policia:['Policía',33.61,3500.00],auxiliar:['P.O. Auxiliar de Policía',28.00,2773.57]};
+const PIE={dia:[38,76,114,152],noche:[22,44,66,88]};
+const eur=x=>{const [e,c]=(Math.round(x*100)/100).toFixed(2).split('.');return e.replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+c+' €'};
+function finesTrabajados(y){const lim=todayKey();let n=0;for(let m=0;m<12;m++){const nd=new Date(Date.UTC(y,m+1,0)).getUTCDate();for(let d=1;d<=nd;d++){const k=key(y,m,d);if(k>lim)return n;const st=effective(y,m,d).status;if(st!=='service'&&st!=='holiday')continue;const dow=(new Date(Date.UTC(y,m,d)).getUTCDay()+6)%7;const t=turnoDe(cuadranteOn(k));if(t==='noche'?(dow===4||dow===5):(dow===5||dow===6))n++}}return n}
+function bloqueaVenta(y){const pre=String(y)+'-';const bad=new Set(['c49','c50','c51','c52','c53','c54','c34']);for(const [k,e] of Object.entries(state.days))if(k.startsWith(pre)&&(bad.has(e.status)||e.horasTipo==='1313'))return k;return null}
+function calcProd(y){const r=dpoYear(y),t=r.cur,P=state.prod,cat=CATS[P.cat]||CATS.policia,pct=PCT[P.obj]||PCT['91-100'],mins=MIN_JOR[t];
+  const A=Math.round(r.neta*10)/10;const out={turno:t,A,cat,minimo:mins[0]};
+  const bloq=bloqueaVenta(y);out.ventaBloq=bloq;let J=A;if(P.venta>0&&A>=mins[0]&&!bloq){J=A+P.venta;out.ventaAplicada=P.venta}
+  out.J=J;let i=-1;for(let k=0;k<mins.length;k++)if(J>=mins[k])i=k;
+  if(i<0){const B=pct[0]/100*cat[2];out.proporcional=true;out.total=Math.round(A*B/mins[0]*100)/100;out.faltan=Math.ceil(mins[0]-J);return out}
+  out.tramo=TRAMOS[i];out.pct=pct[i];let imp=pct[i]/100*cat[2];out.impTramo=imp;
+  let inc=0;for(let k=0;k<PIE[t].length;k++)if((P.pie||0)>=PIE[t][k])inc=(k+1)*5;out.inc=inc;const pres=imp*(1+inc/100);out.pres=pres;
+  const fines=finesTrabajados(y);out.fines=fines;const wk=fines*cat[1];out.wkBruto=wk;out.wk=Math.max(0,Math.min(wk,cat[2]-pres));
+  out.total=Math.round((pres+out.wk)*100)/100;if(i<mins.length-1){out.faltan=Math.ceil(mins[i+1]-J);out.sig=TRAMOS[i+1]}return out}
+function prodCard(){const p=calcProd(year),c=p.cat;let h=`<div class="prodbox"><div class="ph"><span>💶 Productividad ${year} estimada</span><strong>${eur(p.total)}</strong></div><div class="pl">`;
+  h+=`<div>Jornadas DPO: <b>${fmtN(p.A)}</b>${p.ventaAplicada?` + ${p.ventaAplicada} vendidas = <b>${fmtN(p.J)}</b>`:''} · ${p.turno==='noche'?'Noche 1':'Mañana/Tarde'} · ${c[0]} · objetivos ${state.prod.obj} %</div>`;
+  if(state.prod.venta>0&&!p.ventaAplicada)h+=`<div class="warn">Días vendidos (${state.prod.venta}) sin sumar: ${p.ventaBloq?`hay asamblea/reunión o formación art. 70 el ${fmt(p.ventaBloq)}`:`hace falta llegar a ${p.minimo} jornadas`}.</div>`;
+  if(p.proporcional)h+=`<div>Por debajo del mínimo (${p.minimo}): parte proporcional ${fmtN(p.A)} × ${eur(PCT[state.prod.obj][0]/100*c[2])} / ${p.minimo}.</div><div>Faltan <b>${p.faltan}</b> jornadas para el tramo 1.1.</div>`;
+  else{h+=`<div>Tramo <b>${p.tramo}</b> (${p.pct} %): ${eur(p.impTramo)}${p.inc?` + ${p.inc} % a pie/moto = ${eur(p.pres)}`:''}</div>`;
+    h+=`<div>Fines de semana: ${p.fines} × ${eur(c[1])} = ${eur(p.wkBruto)}${p.wk<p.wkBruto?` → se suman ${eur(p.wk)} (tope 100 % = ${eur(c[2])})`:''}</div>`;
+    if(p.faltan)h+=`<div>Faltan <b>${p.faltan}</b> jornadas para el tramo ${p.sig}.</div>`;else h+=`<div>Tramo máximo alcanzado.</div>`}
+  return h+`<div class="small muted">Importes 2026 del Acuerdo 2026-2029. Cálculo orientativo hasta hoy.</div></div></div>`}
+function saveProd(){if(!uid)return;setDoc(doc(db,'users',uid),{prod:state.prod,updatedAt:serverTimestamp()},{merge:true}).catch(fail);show()}
 const fmtN=x=>Number.isInteger(x)?String(x):x.toFixed(1).replace('.',',');
 function isEmpty(e){return normStatus(e.status)==='auto'&&!e.note&&!(e.horas>0)}
 function effective(y,m,d){const k=key(y,m,d),e=state.days[k]||{},b=base(y,m,d),s=normStatus(e.status);const status=s!=='auto'?s:b;return{status,base:b,pref:basePref(y,m,d),note:e.note||'',changed:!!state.days[k]}}
@@ -114,7 +141,7 @@ function show(){if(viewMode==='year')return showYear();$('calendar').classList.r
   let stats={service:0,rest:0,holiday:0,other:0};
   for(let d=1;d<=n;d++){wk(year,month,d);const {b,v}=cellFor(year,month,d,false);if(v.status==='service'||v.status==='extra')stats.service++;else if(v.status==='rest'||v.status==='lf'||v.status==='fl')stats.rest++;else if(v.status==='holiday')stats.holiday++;else stats.other++;cal.append(b)}
   const tail=(7-(offset+n)%7)%7;for(let i=1;i<=tail;i++){const t=new Date(Date.UTC(year,month+1,i));wk(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate());cal.append(cellFor(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate(),true).b)}
-  $('stats').innerHTML=`<div class="stat"><strong>${stats.service}</strong><small>Servicios</small></div><div class="stat"><strong>${stats.rest}</strong><small>Descansos</small></div><div class="stat"><strong>${stats.holiday}</strong><small>Trabajo en festivo</small></div><div class="stat prod"><strong>${workUntilToday(year,month,month)}</strong><small>Días DPO del mes (hasta hoy)</small></div>${dpoCard()}`;}
+  $('stats').innerHTML=`<div class="stat"><strong>${stats.service}</strong><small>Servicios</small></div><div class="stat"><strong>${stats.rest}</strong><small>Descansos</small></div><div class="stat"><strong>${stats.holiday}</strong><small>Trabajo en festivo</small></div><div class="stat prod"><strong>${workUntilToday(year,month,month)}</strong><small>Días DPO del mes (hasta hoy)</small></div>${dpoCard()}${prodCard()}`;}
 
 function showYear(){$('calendar').classList.add('hide');document.querySelector('.week').classList.add('hide');const yv=$('yearView');yv.classList.remove('hide');yv.replaceChildren();$('monthLabel').textContent=String(year);$('yearBtn').textContent='Mes';updateCuadranteInfo();$('monthCuadrante').textContent='Toca un mes para abrirlo';const tk=todayKey();
   for(let m=0;m<12;m++){const box=document.createElement('div');box.setAttribute('role','button');box.tabIndex=0;box.className='ym'+(m===month?' ymcur':'');const h=document.createElement('h4');h.textContent=MONTHS[m];const g=document.createElement('div');g.className='yg';
@@ -125,7 +152,7 @@ function showYear(){$('calendar').classList.add('hide');document.querySelector('
 function dpoCard(){const r=dpoYear(year);const det=`${r.bruto} días DPO · ${fmtN(r.horasNo)} h no DPO → −${r.descTotal} día${r.descTotal===1?'':'s'}${r.mixto?` · cambio de turno: convertido a ${r.cur==='noche'?'noche (×0,59)':'diurno (÷0,59)'}`:''}`;
   return `<div class="stat prod"><strong>${fmtN(Math.round(r.neta*10)/10)}</strong><small>DPO ${year} neta (hasta hoy)</small></div><div class="dpodet">${det}</div>`}
 function yearStats(){let s=0,r=0,h=0;for(let m=0;m<12;m++){const n=new Date(Date.UTC(year,m+1,0)).getUTCDate();for(let d=1;d<=n;d++){const st=effective(year,m,d).status;if(st==='service'||st==='extra')s++;else if(st==='rest'||st==='lf'||st==='fl')r++;else if(st==='holiday')h++}}
-  return `<div class="stat"><strong>${s}</strong><small>Servicios ${year}</small></div><div class="stat"><strong>${r}</strong><small>Descansos ${year}</small></div><div class="stat"><strong>${h}</strong><small>Trabajo en festivo ${year}</small></div>${dpoCard()}`}
+  return `<div class="stat"><strong>${s}</strong><small>Servicios ${year}</small></div><div class="stat"><strong>${r}</strong><small>Descansos ${year}</small></div><div class="stat"><strong>${h}</strong><small>Trabajo en festivo ${year}</small></div>${dpoCard()}${prodCard()}`}
 
 // ---------- Guardado en la nube ----------
 const daysCol=()=>collection(db,'users',uid,'days');
@@ -244,6 +271,8 @@ function renderPalette(){const cl=$('colorList');if(!cl)return;cl.replaceChildre
     const del=document.createElement('button');del.textContent='Quitar';del.onclick=()=>{const used=Object.values(state.days).filter(e=>e.status===t.id).length;if(!confirm(used?`«${t.nombre}» está anotado en ${used} día(s). Se quitará del editor, pero esos días lo conservan.`:`¿Quitar «${t.nombre}»?`))return;t.oculto=true;saveStyle()};
     r.append(sw,nm,inp,del);tl.append(r)}}
 $('colorSearch').oninput=renderPalette;
+(function fillCats(){const s=$('pCat');for(const [k,[n]] of Object.entries(CATS)){const o=document.createElement('option');o.value=k;o.textContent=n;s.append(o)}s.value='policia'})();
+$('pCat').onchange=e=>{state.prod.cat=e.target.value;saveProd()};$('pObj').onchange=e=>{state.prod.obj=e.target.value;saveProd()};$('pVenta').onchange=e=>{state.prod.venta=parseInt(e.target.value)||0;saveProd()};$('pPie').onchange=e=>{state.prod.pie=Math.max(0,Math.min(400,parseInt(e.target.value)||0));saveProd()};
 $('ntAdd').onclick=()=>{const sg=$('ntSigla').value.trim().toUpperCase().slice(0,4),nm=$('ntNombre').value.trim().slice(0,40),c=$('ntColor').value.toLowerCase();
   if(!sg||!nm)return alert('Escribe la sigla y el nombre del tipo.');const usadas=new Set([...Object.values(SIGLA),...state.tipos.filter(t=>!t.oculto).map(t=>t.sigla)]);if(usadas.has(sg))return alert(`La sigla «${sg}» ya existe. Elige otra.`);
   state.tipos.push({id:'u_'+Date.now().toString(36),sigla:sg,nombre:nm,color:HEX.test(c)?c:'#0e7490',cuenta:$('ntCuenta').checked,oculto:false});$('ntSigla').value='';$('ntNombre').value='';$('ntCuenta').checked=false;saveStyle()};
@@ -268,7 +297,7 @@ onAuthStateChanged(auth,user=>{
   const uref=doc(db,'users',uid);
   unsubUser=onSnapshot(uref,s=>{const d=s.exists()?s.data():null;
     if(!d){setDoc(uref,{email:userEmail,name:'',createdAt:serverTimestamp()},{merge:true}).catch(fail);state.asig=[]}
-    else{state.name=d.name||'';$('displayName').value=state.name;state.colorPref=['red','green','yellow'].includes(d.colorPref)?d.colorPref:'';$('colorPref').value=state.colorPref;state.colores=Object.fromEntries((Array.isArray(d.colores)?d.colores:[]).filter(x=>x&&HEX.test(x.c)&&typeof x.k==='string').map(x=>[x.k,x.c]));state.tipos=(Array.isArray(d.tipos)?d.tipos:[]).filter(t=>t&&/^u_[a-z0-9]+$/.test(t.id)&&HEX.test(t.color)).map(t=>({id:t.id,sigla:String(t.sigla||'').slice(0,4),nombre:String(t.nombre||'').slice(0,40),color:t.color,cuenta:!!t.cuenta,oculto:!!t.oculto}));renderPalette();let a=Array.isArray(d.asignaciones)?d.asignaciones.filter(x=>x&&CUADRANTES[x.c]&&/^\d{4}-\d{2}-\d{2}$/.test(x.desde)):[];
+    else{state.name=d.name||'';$('displayName').value=state.name;state.colorPref=['red','green','yellow'].includes(d.colorPref)?d.colorPref:'';$('colorPref').value=state.colorPref;state.colores=Object.fromEntries((Array.isArray(d.colores)?d.colores:[]).filter(x=>x&&HEX.test(x.c)&&typeof x.k==='string').map(x=>[x.k,x.c]));state.tipos=(Array.isArray(d.tipos)?d.tipos:[]).filter(t=>t&&/^u_[a-z0-9]+$/.test(t.id)&&HEX.test(t.color)).map(t=>({id:t.id,sigla:String(t.sigla||'').slice(0,4),nombre:String(t.nombre||'').slice(0,40),color:t.color,cuenta:!!t.cuenta,oculto:!!t.oculto}));{const pr=d.prod||{};state.prod={cat:CATS[pr.cat]?pr.cat:'policia',obj:PCT[pr.obj]?pr.obj:'91-100',venta:[0,5,10,16].includes(pr.venta)?pr.venta:0,pie:Math.max(0,Math.min(400,parseInt(pr.pie)||0))};$('pCat').value=state.prod.cat;$('pObj').value=state.prod.obj;$('pVenta').value=String(state.prod.venta);$('pPie').value=state.prod.pie||''}renderPalette();let a=Array.isArray(d.asignaciones)?d.asignaciones.filter(x=>x&&CUADRANTES[x.c]&&/^\d{4}-\d{2}-\d{2}$/.test(x.desde)):[];
       // Cuentas creadas con la versión anterior: tenían Noche 1-2 fijo.
       if(!a.length&&d.cuadrante&&CUADRANTES[d.cuadrante]){a=[{c:d.cuadrante,desde:'2000-01-01'}];setDoc(uref,{asignaciones:a},{merge:true}).catch(fail)}
       state.asig=a.sort((x,y)=>x.desde<y.desde?-1:1)}
