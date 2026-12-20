@@ -280,6 +280,50 @@ $('ntAdd').onclick=()=>{const sg=$('ntSigla').value.trim().toUpperCase().slice(0
   if(!sg||!nm)return alert('Escribe la sigla y el nombre del tipo.');const usadas=new Set([...Object.values(SIGLA),...state.tipos.filter(t=>!t.oculto).map(t=>t.sigla)]);if(usadas.has(sg))return alert(`La sigla «${sg}» ya existe. Elige otra.`);
   state.tipos.push({id:'u_'+Date.now().toString(36),sigla:sg,nombre:nm,color:HEX.test(c)?c:'#0e7490',cuenta:$('ntCuenta').checked,oculto:false});$('ntSigla').value='';$('ntNombre').value='';$('ntCuenta').checked=false;saveStyle()};
 
+// ---------- Importar servicios (Excel "Consulta servicios ordinarios") ----------
+// Se lee en el propio dispositivo; solo se guardan tipos de día, horas y observaciones.
+async function unzip(buf){const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-70000);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}if(e<0)throw Error('No es un archivo Excel (.xlsx) válido');
+  const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const files={};const td=new TextDecoder();
+  for(let i=0;i<n;i++){const method=dv.getUint16(p+10,true),csize=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),off=dv.getUint32(p+42,true);const name=td.decode(u8.subarray(p+46,p+46+nl));p+=46+nl+xl+cl;
+    files[name]=async()=>{const lnl=dv.getUint16(off+26,true),lxl=dv.getUint16(off+28,true);const data=u8.subarray(off+30+lnl+lxl,off+30+lnl+lxl+csize);if(method===0)return td.decode(data);if(method!==8)throw Error('Compresión no soportada');
+      const ds=new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw')));return td.decode(await ds.arrayBuffer())}}
+  return files}
+const xdec=v=>typeof v==='string'?v.replace(/_x([0-9a-fA-F]{4})_/g,(m,h)=>String.fromCharCode(parseInt(h,16))).trim():v;
+async function readXlsx(file){const files=await unzip(await file.arrayBuffer());const P=new DOMParser();const ss=[];const T=(el,n)=>el.getElementsByTagNameNS('*',n);const X=async f=>P.parseFromString((await files[f]()).replace(/^\uFEFF/,''),'application/xml');
+  if(files['xl/sharedStrings.xml']){const d=await X('xl/sharedStrings.xml');for(const si of T(d,'si'))ss.push([...T(si,'t')].map(t=>t.textContent).join(''))}
+  const sheetName=Object.keys(files).filter(f=>/^xl\/worksheets\/[^/]+\.xml$/.test(f)).sort()[0];if(!sheetName)throw Error('El Excel no tiene hojas');
+  const d=await X(sheetName);const rows=[];const col=r=>{let n=0;for(const ch of r.replace(/\d+/g,''))n=n*26+ch.charCodeAt(0)-64;return n-1};
+  for(const row of T(d,'row')){const out=[];let ci=0;for(const c of T(row,'c')){const t=c.getAttribute('t'),v=T(c,'v')[0];let val=null;
+      if(t==='s')val=v?ss[parseInt(v.textContent)]:null;else if(t==='inlineStr')val=[...T(c,'t')].map(x=>x.textContent).join('');else if(v)val=t==='str'||t==='b'?v.textContent:Number(v.textContent);
+      const ref=c.getAttribute('r');ci=ref?col(ref):ci;out[ci++]=xdec(val)}rows.push(out)}return rows}
+// Servicios con traducción directa (código de servicio de 4 dígitos -> tipo del calendario).
+const IMP_MAP={500:'rest',1295:'lf',1294:'lf',515:'c56',545:'s545',1327:'s1327',519:'s519',518:'s518',593:'s593',655:'s655',1043:'s1043',601:'c9',645:'c45',611:'c3',670:'c85',700:'c81',3010:'c104'};
+const IMP_NOTE={1038:'Curso CIFSE/Escuela',1037:'Reconocimiento médico',1302:'Tiro'};
+function impFecha(v){if(typeof v==='number'){const t=new Date(Date.UTC(1899,11,30)+Math.round(v)*864e5);return key(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate())}const m=String(v||'').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);return m?`${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`:null}
+function impHoras(a,b){const f=x=>{const m=String(x||'').match(/(\d{1,2}):(\d{2})/);return m?+m[1]*60+ +m[2]:null};const x=f(a),y=f(b);if(x===null||y===null)return 0;let t=y-x;if(t<=0)t+=1440;return t/60}
+function impStatus(code,cont,dpo){if(IMP_MAP[code])return IMP_MAP[code];const cs=String(cont||'').split(/[,\s]+/).filter(Boolean).map(Number);const worked=dpo==='Si';
+  if(worked&&cs.every(n=>n===4||n===5))return cs.includes(4)?'holiday':'service';
+  for(const n of cs){if(n===4||n===5||n===103)continue;if(CODE_NAME['c'+n])return 'c'+n}
+  if(cs.includes(4)&&!worked)return 'c4';return worked?'service':null}
+async function importServicios(file){const rows=await readXlsx(file);const hi=rows.findIndex(r=>r&&r.includes('Principal')&&r.includes('Fecha'));if(hi<0)throw Error('No parece el informe "Consulta servicios ordinarios" (no encuentro las columnas Principal y Fecha)');
+  const H=rows[hi],ix=n=>H.indexOf(n);const C={pr:ix('Principal'),fe:ix('Fecha'),cod:ix('Cod.'),srv:ix('Servicio del cuerpo'),hi:ix('H. Inicio'),hf:ix('H. Fin'),obs:ix('Observaciones'),cont:ix('Contador'),dpo:ix('Valido DPO')};
+  const days={},sinMapa={};let leidos=0,minK=null,maxK=null;
+  for(const r of rows.slice(hi+1)){if(!r)continue;const k=impFecha(r[C.fe]);if(!k)continue;leidos++;minK=!minK||k<minK?k:minK;maxK=!maxK||k>maxK?k:maxK;let code=parseInt(r[C.cod])||0;if(code>=10000)code%=10000;
+    const e=days[k]||(days[k]={status:'auto',note:[],horas:0,horasTipo:''});const obs=r[C.obs];
+    if(r[C.pr]==='Si'){const st=impStatus(code,r[C.cont],r[C.dpo]);if(st)e.status=st;else{sinMapa[`${code} ${r[C.srv]}`]=(sinMapa[`${code} ${r[C.srv]}`]||0)+1;e.note.push(String(r[C.srv]||code))}if(IMP_NOTE[code])e.note.push(IMP_NOTE[code])}
+    else if(HOUR_MAP[String(code)]){const h=impHoras(r[C.hi],r[C.hf]);if(!e.horasTipo){e.horasTipo=String(code);e.horas=h}else if(HOUR_MAP[e.horasTipo].d===HOUR_MAP[String(code)].d&&HOUR_MAP[e.horasTipo].inv===HOUR_MAP[String(code)].inv){e.horas+=h;e.note.push(`Incluye ${fmtN(h)} h código ${code}`)}else e.note.push(`${fmtN(h)} h ${HOUR_MAP[String(code)].n}`)}
+    else if(IMP_NOTE[code])e.note.push(IMP_NOTE[code]);
+    if(obs)e.note.push(String(obs).slice(0,300))}
+  const entries=[],cuenta={};for(const [k,e] of Object.entries(days).sort()){const [y,m,d]=parseK(k);let st=e.status;if(st!=='auto'&&st===base(y,m,d))st='auto';const note=[...new Set(e.note)].join(' · ').slice(0,2000);if(st==='auto'&&!note&&!e.horas)continue;
+    entries.push([k,{status:st,pref:'auto',note,horas:Math.round(e.horas*4)/4,horasTipo:e.horas?e.horasTipo:''}]);if(st!=='auto'){const sg=sigla(st);cuenta[sg]=(cuenta[sg]||0)+1}}
+  return{entries,cuenta,sinMapa,leidos,dias:Object.keys(days).length,minK,maxK}}
+$('importXls').onclick=()=>$('fileXls').click();
+$('fileXls').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!uid)return;try{const r=await importServicios(f);
+  const lista=Object.entries(r.cuenta).sort((a,b)=>b[1]-a[1]).map(([s,n])=>`${s} ${n}`).join(', ');const sm=Object.entries(r.sinMapa);
+  const msg=`Informe del ${fmt(r.minK)} al ${fmt(r.maxK)}: ${r.dias} días leídos.\n\nSe guardarán ${r.entries.length} días que difieren de tu cuadrante o llevan horas/notas${lista?`:\n${lista}`:''}.${sm.length?`\n\nSin tipo equivalente (se guardan como nota): ${sm.map(([k,n])=>`${k} (${n})`).join('; ')}`:''}\n\nLos días que ya tengas anotados en esas fechas se sustituirán. ¿Continuar?`;
+  if(!r.entries.length)return alert(`Informe leído (${r.dias} días): todo coincide con tu cuadrante, no hay nada que guardar.`);
+  if(!confirm(msg))return;await saveMany(r.entries,'importar servicios');alert(`Importados ${r.entries.length} días ✓`)}catch(err){alert('No se pudo importar: '+(err.message||err))}};
+
 // ---------- Acceso ----------
 const AUTH_ERR={'auth/invalid-email':'El correo no es válido.','auth/missing-password':'Escribe la contraseña.','auth/weak-password':'La contraseña debe tener al menos 6 caracteres.','auth/email-already-in-use':'Ese correo ya tiene cuenta: pulsa «Entrar».','auth/invalid-credential':'Correo o contraseña incorrectos.','auth/wrong-password':'Correo o contraseña incorrectos.','auth/user-not-found':'No hay ninguna cuenta con ese correo.','auth/too-many-requests':'Demasiados intentos. Espera unos minutos.','auth/network-request-failed':'Sin conexión. Inténtalo cuando tengas cobertura.','auth/popup-closed-by-user':'Se cerró la ventana de Google antes de terminar.','auth/unauthorized-domain':'Esta dirección no está autorizada en Firebase.'};
 function authMsg(text,ok){const m=$('authMsg');m.textContent=text||'';m.className='authmsg'+(ok?' ok':'')}
